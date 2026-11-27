@@ -30,6 +30,12 @@ import javax.crypto.spec.SecretKeySpec
 
 const val MAX_ATTEMPTS = 3
 
+/**
+ * The vault could not be opened because the hardware key was out of reach, not because the PIN
+ * was wrong. No PIN was tested, so no attempt is spent and nothing is erased.
+ */
+class StorageUnavailable(cause: Throwable) : Exception(cause.message ?: cause.toString(), cause)
+
 /** Everything secret the app keeps. Only ever exists decrypted in RAM while unlocked. */
 data class VaultData(val url: String, val token: String, val unsealKeys: List<String>) {
     fun toJson(): String = JSONObject()
@@ -193,12 +199,27 @@ class Store(ctx: Context) {
             .commit()
     }
 
-    /** The failure counter is written BEFORE trying, so killing the app mid-check still counts. */
+    /**
+     * Opens the vault, or returns null when the PIN is wrong.
+     *
+     * The failure counter is written BEFORE trying, so killing the app mid-check still counts.
+     * But only a PIN that is actually wrong may count: if the hardware key cannot be reached at
+     * all - the device is considered locked, StrongBox is busy, the keystore throws - then no PIN
+     * was tested, and counting it would erase a vault whose PIN was right all along, three
+     * transient errors being all it takes. Those give the attempt back and throw
+     * StorageUnavailable, which the caller shows without touching the counter.
+     */
     fun tryUnlock(pin: CharArray): VaultData? {
-        p.edit().putInt("fails", failures + 1).commit()
-        val salt = unb64(p.getString("salt", null) ?: return null)
-        val blob = unb64(p.getString("blob", null) ?: return null)
-        val plain = Crypto.open(pin, blob, salt) ?: return null
+        val before = failures
+        p.edit().putInt("fails", before + 1).commit()
+        val plain = try {
+            val saltRaw = p.getString("salt", null) ?: error("No salt stored")
+            val blobRaw = p.getString("blob", null) ?: error("No vault stored")
+            Crypto.open(pin, unb64(blobRaw), unb64(saltRaw))
+        } catch (e: Throwable) {
+            p.edit().putInt("fails", before).commit()
+            throw StorageUnavailable(e)
+        } ?: return null
         p.edit().putInt("fails", 0).commit()
         return try { VaultData.fromJson(String(plain)) } finally { plain.fill(0) }
     }

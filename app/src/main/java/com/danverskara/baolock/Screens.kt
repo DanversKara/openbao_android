@@ -222,6 +222,17 @@ fun SetupFlow(act: MainActivity, onDone: (VaultData) -> Unit) {
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 )
+                // Plain http is allowed on purpose for a LAN server, but it is worth saying out
+                // loud what it costs: the root token rides in the X-Vault-Token header, so anyone
+                // on the same network can read it off the wire.
+                if (url.trim().startsWith("http://", ignoreCase = true)) {
+                    Text(
+                        "Plain http: the root token is sent unencrypted. Fine over a VPN or a " +
+                            "network you trust; use https:// otherwise.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 Button(enabled = !busy, onClick = {
                     busy = true; msg = null
                     scope.launch {
@@ -349,13 +360,20 @@ fun LockScreen(act: MainActivity, onUnlocked: (VaultData) -> Unit) {
                     val res = withContext(Dispatchers.Default) { runCatching { act.store.tryUnlock(pin) } }
                     pin.fill('0'); busy = false; attempt++
                     val data = res.getOrNull()
-                    if (data != null) {
-                        onUnlocked(data)
-                    } else {
-                        left = MAX_ATTEMPTS - act.store.failures
-                        if (left <= 0) Wiper.wipe(act)
-                        else err = res.exceptionOrNull()?.let { "Secure storage error: ${it.message}\n$left attempts left" }
-                            ?: "Wrong PIN — $left attempt${if (left == 1) "" else "s"} left before wipe"
+                    val failure = res.exceptionOrNull()
+                    when {
+                        data != null -> onUnlocked(data)
+                        // Only a PIN that was actually tested and found wrong costs an attempt.
+                        // Anything that stopped us testing it leaves the count alone and erases
+                        // nothing: a phone that cannot reach its own keystore for a moment must
+                        // not destroy the only copy of the unseal keys.
+                        failure != null -> err = "Secure storage unavailable: ${failure.message}" +
+                            "\nNothing was erased. Try again, or unlock the phone first."
+                        else -> {
+                            left = MAX_ATTEMPTS - act.store.failures
+                            if (left <= 0) Wiper.wipe(act)
+                            else err = "Wrong PIN — $left attempt${if (left == 1) "" else "s"} left before wipe"
+                        }
                     }
                 }
             }
