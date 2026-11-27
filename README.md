@@ -7,7 +7,7 @@ A simple Android app (Android 9+) for a self-hosted OpenBao reached by LAN IP or
 - **Big red SEAL button** on every screen, one confirm, then `PUT /v1/sys/seal`
 - **Access tab:** every active token (name, policies, login path, created, TTL, metadata), revoke button, login methods, audit devices
 - **Server tab:** seal status, *Unseal with stored keys*, open `/ui/vault/settings/seal` in the browser, lock, erase
-- **3 wrong PINs:** the hardware key is destroyed, all files are deleted and the uninstall prompt opens
+- **3 wrong PINs:** the hardware key is destroyed, all files are deleted and the uninstall prompt opens (most people are click happy and will click uninstall without thinking)
 
 ## Build the APK (no PC tools needed)
 
